@@ -240,6 +240,58 @@ class RosterEngineTests(TestCase):
         self.assertEqual(validation.status_code, 200)
         self.assertEqual(set(validation.data), {'id', 'month', 'status', 'conflicts'})
 
+    def test_brand_process_requirements_can_be_edited(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        response = client.patch(
+            f'/api/rules/{BrandProcessRule.objects.get(brand=self.brand, process=self.process).id}/',
+            {
+                'operating_mode': BrandProcessRule.OperatingMode.CUSTOM,
+                'minimum_staffing': 2,
+                'custom_days': [0, 2, 4],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['operating_mode'], 'CUSTOM')
+        self.assertEqual(response.data['minimum_staffing'], 2)
+        self.assertEqual(response.data['custom_days'], [0, 2, 4])
+
+    def test_regeneration_reports_assignment_changes(self):
+        from rest_framework.test import APIClient
+
+        client = APIClient()
+        initial_response = client.post(
+            '/api/rosters/generate/',
+            {'month': '2026-12'},
+            format='json',
+        )
+        self.assertEqual(initial_response.status_code, 200)
+        self.assertFalse(initial_response.data['generation_changes']['compared_to_existing'])
+
+        rule = BrandProcessRule.objects.get(brand=self.brand, process=self.process)
+        rule.operating_mode = BrandProcessRule.OperatingMode.CUSTOM
+        rule.custom_days = [0]
+        rule.save(update_fields=['operating_mode', 'custom_days'])
+
+        response = client.post(
+            '/api/rosters/generate/',
+            {'month': '2026-12'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        changes = response.data['generation_changes']
+        self.assertTrue(changes['compared_to_existing'])
+        self.assertGreater(changes['removed_assignments'], 0)
+        self.assertGreater(changes['changed_employee_days'], 0)
+        self.assertEqual(
+            set(changes['items'][0]),
+            {'date', 'employee', 'employee_name', 'previous', 'current'},
+        )
+
     def test_relief_covers_primary_weekly_off_without_validation_errors(self):
         relief_pod = Pod.objects.create(name='Relief Pod')
         relief_employee = Employee.objects.create(
