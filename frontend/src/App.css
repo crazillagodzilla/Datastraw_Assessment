@@ -261,6 +261,12 @@ button:disabled { opacity: 0.6; }
   padding: 22px;
 }
 
+.requirements-modal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
 .edit-modal label {
   color: #697586;
   font-size: 13px;
@@ -274,6 +280,26 @@ button:disabled { opacity: 0.6; }
   border-radius: 8px;
   background: white;
   padding: 0 12px;
+}
+
+.edit-modal input[type="date"],
+.edit-modal input[type="number"] {
+  width: 100%;
+}
+
+.date-range-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.date-range-fields > div {
+  display: grid;
+  gap: 8px;
+}
+
+.weekday-options {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .editor-hint {
@@ -436,6 +462,71 @@ button:disabled { opacity: 0.6; }
   color: #a33a3a;
 }
 
+.request-success {
+  max-width: 1480px;
+  margin: 0 auto 18px;
+  padding: 12px 14px;
+  border: 1px solid #cce8d3;
+  border-radius: 8px;
+  background: #f0fff4;
+  color: #267344;
+}
+
+.generation-changes {
+  max-width: 1480px;
+  margin: 0 auto 18px;
+  padding: 18px;
+  border: 1px solid #e3e7ec;
+  border-radius: 12px;
+  background: white;
+}
+
+.generation-changes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.generation-changes-head h2 {
+  font-size: 20px;
+}
+
+.change-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin: 16px 0;
+  color: #596575;
+  font-size: 13px;
+}
+
+.change-metrics strong {
+  color: #18202a;
+  font-size: 16px;
+}
+
+.change-list {
+  max-height: 340px;
+  overflow: auto;
+  border-top: 1px solid #edf0f3;
+}
+
+.change-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.8fr) 100px minmax(0, 1fr) 28px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-bottom: 1px solid #edf0f3;
+  font-size: 13px;
+}
+
+.change-row time,
+.change-arrow {
+  color: #778290;
+}
+
 @media (max-width: 700px) {
   main { padding: 20px 14px 40px; }
   .topbar { align-items: flex-start; gap: 16px; }
@@ -445,4 +536,6 @@ button:disabled { opacity: 0.6; }
   .view-filter { align-items: flex-start; flex-direction: column; }
   .view-filter select { width: 100%; min-width: 0; }
   .employee-summary { grid-template-columns: repeat(2, 1fr); }
+  .change-row { grid-template-columns: 1fr; gap: 4px; }
+  .change-arrow { font-size: 11px; }
 }

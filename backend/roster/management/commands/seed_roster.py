@@ -7,6 +7,34 @@ from roster.models import (
     Pod, Process, PublicHoliday,
 )
 
+BRAND_NAMES = [
+    'Aster Home',
+    'BluePeak Apparel',
+    'Cedar & Stone',
+    'Daylight Market',
+    'Evergreen Goods',
+    'Fable & Form',
+    'Golden Hour',
+    'Harbor House',
+    'Indigo Trail',
+    'Juniper Lane',
+    'Kindred Kitchen',
+    'Lumen Living',
+    'Maple & Main',
+    'Northstar Outfitters',
+    'Oak & Olive',
+    'Pine & Poppy',
+    'Quiet Current',
+    'Riverbend Supply',
+    'Silver Fern',
+    'TrueNorth Tech',
+    'Urban Orchard',
+    'Violet & Vine',
+    'Willow Works',
+    'Yonder Goods',
+    'Zephyr Home',
+]
+
 
 class Command(BaseCommand):
     help = 'Seed a realistic roster dataset'
@@ -23,8 +51,8 @@ class Command(BaseCommand):
             processes.append(Process.objects.update_or_create(code=code, defaults={'name': name})[0])
 
         brands = [
-            Brand.objects.update_or_create(name=f'Brand {number}', defaults={'active': True})[0]
-            for number in range(1, 26)
+            Brand.objects.update_or_create(name=name, defaults={'active': True})[0]
+            for name in BRAND_NAMES
         ]
 
         employees = []

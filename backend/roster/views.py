@@ -103,12 +103,22 @@ class RosterViewSet(viewsets.ModelViewSet):
             return Response({'detail': 'Month must use YYYY-MM format.'}, status=status.HTTP_400_BAD_REQUEST)
         with transaction.atomic():
             roster, _ = RosterMonth.objects.get_or_create(month=month_start)
+            previous_entries = list(
+                roster.entries.select_related('employee', 'brand', 'process')
+            )
             roster.entries.all().delete()
             roster.conflicts.all().delete()
             generate_roster(roster)
             validate_roster(roster)
         roster = self.get_queryset().get(pk=roster.pk)
-        return Response(RosterMonthSerializer(roster).data)
+        response_data = RosterMonthSerializer(roster).data
+        current_entries = list(roster.entries.all())
+        response_data['generation_changes'] = generation_change_payload(
+            previous_entries,
+            current_entries,
+            compared_to_existing=bool(previous_entries),
+        )
+        return Response(response_data)
 
     @action(detail=True, methods=['post'])
     def validate(self, request, pk=None):
@@ -199,6 +209,54 @@ def roster_validation_payload(roster):
         'month': roster.month,
         'status': roster.status,
         'conflicts': RosterConflictSerializer(conflicts, many=True).data,
+    }
+
+
+def generation_change_payload(previous_entries, current_entries, compared_to_existing):
+    def assignments_by_employee_day(entries):
+        grouped = defaultdict(dict)
+        for entry in entries:
+            identity = (entry.status, entry.brand_id, entry.process_id)
+            if entry.status == RosterEntry.Status.WORKING:
+                label = f'{entry.brand.name} · {entry.process.name}'
+            else:
+                label = entry.get_status_display()
+            grouped[(entry.date, entry.employee_id)][identity] = {
+                'employee_name': entry.employee.name,
+                'label': label,
+            }
+        return grouped
+
+    previous = assignments_by_employee_day(previous_entries)
+    current = assignments_by_employee_day(current_entries)
+    changes = []
+    added_assignments = 0
+    removed_assignments = 0
+    for day, employee_id in sorted(previous.keys() | current.keys()):
+        previous_assignments = previous.get((day, employee_id), {})
+        current_assignments = current.get((day, employee_id), {})
+        added = current_assignments.keys() - previous_assignments.keys()
+        removed = previous_assignments.keys() - current_assignments.keys()
+        if not added and not removed:
+            continue
+        added_assignments += len(added)
+        removed_assignments += len(removed)
+        assignment_details = current_assignments or previous_assignments
+        employee_name = next(iter(assignment_details.values()))['employee_name']
+        changes.append({
+            'date': day,
+            'employee': employee_id,
+            'employee_name': employee_name,
+            'previous': sorted(item['label'] for item in previous_assignments.values()),
+            'current': sorted(item['label'] for item in current_assignments.values()),
+        })
+
+    return {
+        'compared_to_existing': compared_to_existing,
+        'added_assignments': added_assignments,
+        'removed_assignments': removed_assignments,
+        'changed_employee_days': len(changes),
+        'items': changes,
     }
 
 

@@ -4,3 +4,4 @@ django-cors-headers
 psycopg[binary]
 ortools
 python-dotenv
+gunicorn

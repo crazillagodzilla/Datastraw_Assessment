@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import './App.css'
 
-const API = 'http://localhost:8000/api'
+const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000/api').replace(/\/+$/, '')
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 type Entry = {
@@ -31,6 +31,24 @@ type Roster = {
   entries: Entry[]
   conflicts: Conflict[]
 }
+
+type GenerationChange = {
+  date: string
+  employee: number
+  employee_name: string
+  previous: string[]
+  current: string[]
+}
+
+type GenerationChanges = {
+  compared_to_existing: boolean
+  added_assignments: number
+  removed_assignments: number
+  changed_employee_days: number
+  items: GenerationChange[]
+}
+
+type GeneratedRoster = Roster & { generation_changes: GenerationChanges }
 
 type Dashboard = {
   pods: number
@@ -81,18 +99,39 @@ type Unavailability = {
   approved: boolean
 }
 type Holiday = { id: number; date: string; name: string }
+type OperatingMode = 'ALL_DAYS' | 'DAILY_EXCEPT_HOLIDAYS' | 'WEEKDAYS_AND_SATURDAY' | 'CUSTOM'
+type BrandProcessRule = {
+  id: number
+  brand: number
+  brand_name: string
+  process: number
+  process_name: string
+  operating_mode: OperatingMode
+  minimum_staffing: number
+  effective_from: string | null
+  effective_to: string | null
+  custom_days: number[]
+}
 type ViewName = 'company' | 'pod' | 'brand' | 'process' | 'employee'
 type ConflictSeverity = 'ERROR' | 'WARNING'
 const CONFLICTS_PER_PAGE = 10
+const OPERATING_MODES: { value: OperatingMode; label: string }[] = [
+  { value: 'ALL_DAYS', label: 'Every day' },
+  { value: 'DAILY_EXCEPT_HOLIDAYS', label: 'Every day except public holidays' },
+  { value: 'WEEKDAYS_AND_SATURDAY', label: 'Monday to Saturday, except public holidays' },
+  { value: 'CUSTOM', label: 'Custom weekdays' },
+]
 
 function App() {
   const [month, setMonth] = useState(() => '2026-12')
   const [dashboard, setDashboard] = useState<Dashboard | null>(null)
   const [roster, setRoster] = useState<Roster | null>(null)
+  const [generationChanges, setGenerationChanges] = useState<GenerationChanges | null>(null)
   const [employees, setEmployees] = useState<Employee[]>([])
   const [pods, setPods] = useState<Pod[]>([])
   const [brands, setBrands] = useState<Brand[]>([])
   const [processes, setProcesses] = useState<Process[]>([])
+  const [rules, setRules] = useState<BrandProcessRule[]>([])
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [unavailability, setUnavailability] = useState<Unavailability[]>([])
   const [holidays, setHolidays] = useState<Holiday[]>([])
@@ -103,14 +142,24 @@ function App() {
   const [selectedEmployee, setSelectedEmployee] = useState<number | ''>('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [conflictSeverity, setConflictSeverity] = useState<ConflictSeverity>('ERROR')
   const [conflictPage, setConflictPage] = useState(1)
   const [editContext, setEditContext] = useState<{ employee: number; day: number } | null>(null)
   const [editBrand, setEditBrand] = useState<number | ''>('')
   const [editProcesses, setEditProcesses] = useState<number[]>([])
+  const [requirementsOpen, setRequirementsOpen] = useState(false)
+  const [requirementsSaving, setRequirementsSaving] = useState(false)
+  const [ruleBrand, setRuleBrand] = useState<number | ''>('')
+  const [ruleProcess, setRuleProcess] = useState<number | ''>('')
+  const [ruleMode, setRuleMode] = useState<OperatingMode>('ALL_DAYS')
+  const [ruleMinimum, setRuleMinimum] = useState(1)
+  const [ruleCustomDays, setRuleCustomDays] = useState<number[]>([])
+  const [ruleEffectiveFrom, setRuleEffectiveFrom] = useState('')
+  const [ruleEffectiveTo, setRuleEffectiveTo] = useState('')
 
   const loadBase = async () => {
-    const [dashboardResponse, employeeResponse, podResponse, brandResponse, processResponse, assignmentResponse, unavailabilityResponse, holidayResponse] = await Promise.all([
+    const [dashboardResponse, employeeResponse, podResponse, brandResponse, processResponse, assignmentResponse, unavailabilityResponse, holidayResponse, rulesResponse] = await Promise.all([
       fetch(`${API}/dashboard/`),
       fetch(`${API}/employees/`),
       fetch(`${API}/pods/`),
@@ -119,6 +168,7 @@ function App() {
       fetch(`${API}/assignments/`),
       fetch(`${API}/unavailability/`),
       fetch(`${API}/holidays/`),
+      fetch(`${API}/rules/`),
     ])
     const dashboardData: Dashboard = await dashboardResponse.json()
     setDashboard(dashboardData)
@@ -129,6 +179,7 @@ function App() {
     setAssignments(await assignmentResponse.json())
     setUnavailability(await unavailabilityResponse.json())
     setHolidays(await holidayResponse.json())
+    setRules(await rulesResponse.json())
     if (dashboardData.latest_roster) {
       const rosterResponse = await fetch(`${API}/rosters/${dashboardData.latest_roster.id}/`)
       if (!rosterResponse.ok) throw new Error('Could not load the latest roster')
@@ -150,9 +201,25 @@ function App() {
     if (!selectedEmployee && employees.length) setSelectedEmployee(employees[0].id)
   }, [pods, brands, processes, employees, selectedPod, selectedBrand, selectedProcess, selectedEmployee])
 
+  const selectedRule = rules.find(rule =>
+    rule.brand === ruleBrand && rule.process === ruleProcess
+  )
+
+  const selectRequirement = (brandId: number | '', processId: number | '') => {
+    setRuleBrand(brandId)
+    setRuleProcess(processId)
+    const rule = rules.find(item => item.brand === brandId && item.process === processId)
+    setRuleMode(rule?.operating_mode || 'ALL_DAYS')
+    setRuleMinimum(rule?.minimum_staffing || 1)
+    setRuleCustomDays(rule?.custom_days || [])
+    setRuleEffectiveFrom(rule?.effective_from || '')
+    setRuleEffectiveTo(rule?.effective_to || '')
+  }
+
   const generate = async () => {
     setLoading(true)
     setError('')
+    setGenerationChanges(null)
     try {
       const response = await fetch(`${API}/rosters/generate/`, {
         method: 'POST',
@@ -160,8 +227,9 @@ function App() {
         body: JSON.stringify({ month }),
       })
       if (!response.ok) throw new Error((await response.json()).detail || 'Could not generate roster')
-      const generatedRoster: Roster = await response.json()
+      const generatedRoster: GeneratedRoster = await response.json()
       setRoster(generatedRoster)
+      setGenerationChanges(generatedRoster.generation_changes)
       setDashboard(current => current ? {
         ...current,
         latest_roster: {
@@ -184,14 +252,98 @@ function App() {
     setRoster(current => current ? { ...current, ...update } : current)
   }
 
-  const publish = async () => {
+  const exportRosterCsv = () => {
     if (!roster) return
-    const response = await fetch(`${API}/rosters/${roster.id}/publish/`, { method: 'POST' })
-    const payload: RosterUpdate = await response.json()
-    if (!response.ok) setError(payload.detail || 'Roster has validation errors')
-    else {
-      setRoster(current => current ? { ...current, ...payload } : current)
-      setError('')
+    const rows: (string | number)[][] = [
+      ['Date', 'Employee', 'Pod', 'Status', 'Brand', 'Process'],
+    ]
+    for (const employee of employees) {
+      for (const day of days) {
+        const date = `${roster.month.slice(0, 7)}-${String(day).padStart(2, '0')}`
+        const dayEntries = entriesFor(employee.id, day)
+        if (dayEntries.length) {
+          for (const entry of dayEntries) {
+            rows.push([
+              date,
+              employee.name,
+              employee.pod_name,
+              entry.status,
+              entry.brand_name || '',
+              entry.process_name || '',
+            ])
+          }
+        } else {
+          rows.push([
+            date,
+            employee.name,
+            employee.pod_name,
+            employeeDayStatus(employee.id, day),
+            '',
+            '',
+          ])
+        }
+      }
+    }
+    const csv = `\uFEFF${rows.map(row => row.map(csvCell).join(',')).join('\r\n')}`
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `roster-${roster.month.slice(0, 7)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const openRequirements = () => {
+    selectRequirement(selectedBrand || brands[0]?.id || '', selectedProcess || processes[0]?.id || '')
+    setRequirementsOpen(true)
+  }
+
+  const saveRequirement = async () => {
+    if (!ruleBrand || !ruleProcess) return
+    if (ruleMode === 'CUSTOM' && ruleCustomDays.length === 0) {
+      setError('Choose at least one weekday for a custom operating schedule.')
+      return
+    }
+    if (ruleEffectiveFrom && ruleEffectiveTo && ruleEffectiveFrom > ruleEffectiveTo) {
+      setError('The effective end date must be on or after the start date.')
+      return
+    }
+    setRequirementsSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const payload = {
+        brand: ruleBrand,
+        process: ruleProcess,
+        operating_mode: ruleMode,
+        minimum_staffing: ruleMinimum,
+        custom_days: ruleMode === 'CUSTOM' ? ruleCustomDays : [],
+        effective_from: ruleEffectiveFrom || null,
+        effective_to: ruleEffectiveTo || null,
+      }
+      const response = await fetch(
+        selectedRule ? `${API}/rules/${selectedRule.id}/` : `${API}/rules/`,
+        {
+          method: selectedRule ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        },
+      )
+      const result = await response.json()
+      if (!response.ok) {
+        throw new Error(result.detail || 'Could not save brand operating requirements')
+      }
+      setRules(current => selectedRule
+        ? current.map(rule => rule.id === selectedRule.id ? result : rule)
+        : [...current, result])
+      setNotice('Requirement saved. Generate the roster again to apply the updated schedule.')
+      setRequirementsOpen(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save brand operating requirements')
+    } finally {
+      setRequirementsSaving(false)
     }
   }
 
@@ -350,6 +502,9 @@ function App() {
         </div>
         <div className="controls">
           <input type="month" value={month} onChange={event => setMonth(event.target.value)} />
+          <button onClick={openRequirements} disabled={!brands.length || !processes.length}>
+            Operating requirements
+          </button>
           <button className="primary" onClick={generate} disabled={loading}>
             {loading ? 'Generating...' : 'Generate roster'}
           </button>
@@ -367,6 +522,44 @@ function App() {
       )}
 
       {error && <div className="request-error">{error}</div>}
+      {notice && <div className="request-success">{notice}</div>}
+      {generationChanges && (
+        <section className="generation-changes" aria-live="polite">
+          <div className="generation-changes-head">
+            <div>
+              <p className="eyebrow">GENERATION COMPARISON</p>
+              <h2>What changed</h2>
+            </div>
+            <button onClick={() => setGenerationChanges(null)}>Dismiss</button>
+          </div>
+          {generationChanges.compared_to_existing ? (
+            <>
+              <div className="change-metrics">
+                <span><strong>{generationChanges.added_assignments}</strong> assignments added</span>
+                <span><strong>{generationChanges.removed_assignments}</strong> assignments removed</span>
+                <span><strong>{generationChanges.changed_employee_days}</strong> employee-days changed</span>
+              </div>
+              {generationChanges.items.length ? (
+                <div className="change-list">
+                  {generationChanges.items.map(change => (
+                    <article key={`${change.employee}-${change.date}`} className="change-row">
+                      <strong>{change.employee_name}</strong>
+                      <time dateTime={change.date}>{change.date}</time>
+                      <span>{change.previous.join(', ') || 'Off'}</span>
+                      <span className="change-arrow">to</span>
+                      <span>{change.current.join(', ') || 'Off'}</span>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="editor-hint">No assignments changed from the previous roster.</p>
+              )}
+            </>
+          ) : (
+            <p className="editor-hint">This is the first roster for this month; there was no previous schedule to compare.</p>
+          )}
+        </section>
+      )}
 
       {roster && (
         <>
@@ -472,7 +665,7 @@ function App() {
               <div className="actions">
                 <span className={`status ${roster.status.toLowerCase()}`}>{roster.status}</span>
                 <button onClick={validate}>Validate</button>
-                <button className="primary" onClick={publish}>Publish</button>
+                <button className="primary" onClick={exportRosterCsv}>Export CSV</button>
               </div>
             </div>
 
@@ -676,8 +869,112 @@ function App() {
           </section>
         </div>
       )}
+
+      {requirementsOpen && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={() => setRequirementsOpen(false)}>
+          <section
+            className="edit-modal requirements-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="requirements-title"
+            onMouseDown={event => event.stopPropagation()}
+          >
+            <p className="eyebrow">BRAND / PROCESS SETTINGS</p>
+            <h2 id="requirements-title">Operating requirements</h2>
+            <label htmlFor="rule-brand">Brand</label>
+            <select
+              id="rule-brand"
+              value={ruleBrand}
+              onChange={event => selectRequirement(Number(event.target.value), ruleProcess)}
+            >
+              {brands.map(brand => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
+            </select>
+            <label htmlFor="rule-process">Process</label>
+            <select
+              id="rule-process"
+              value={ruleProcess}
+              onChange={event => selectRequirement(ruleBrand, Number(event.target.value))}
+            >
+              {processes.map(process => <option key={process.id} value={process.id}>{process.name}</option>)}
+            </select>
+            <p className="editor-hint">
+              {selectedRule ? 'Editing this brand/process requirement.' : 'No requirement exists for this pair yet; saving will create one.'}
+            </p>
+            <label htmlFor="rule-mode">Operating schedule</label>
+            <select
+              id="rule-mode"
+              value={ruleMode}
+              onChange={event => setRuleMode(event.target.value as OperatingMode)}
+            >
+              {OPERATING_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
+            </select>
+            {ruleMode === 'CUSTOM' && (
+              <>
+                <label>Operating weekdays</label>
+                <div className="process-options weekday-options">
+                  {WEEKDAYS.map((weekday, index) => (
+                    <label className="process-option" key={weekday}>
+                      <input
+                        type="checkbox"
+                        checked={ruleCustomDays.includes(index)}
+                        onChange={event => setRuleCustomDays(current =>
+                          event.target.checked
+                            ? [...new Set([...current, index])].sort()
+                            : current.filter(day => day !== index)
+                        )}
+                      />
+                      {weekday}
+                    </label>
+                  ))}
+                </div>
+              </>
+            )}
+            <label htmlFor="rule-minimum">Minimum staff required when operating</label>
+            <input
+              id="rule-minimum"
+              type="number"
+              min="1"
+              value={ruleMinimum}
+              onChange={event => setRuleMinimum(Math.max(1, Number(event.target.value)))}
+            />
+            <div className="date-range-fields">
+              <div>
+                <label htmlFor="rule-effective-from">Effective from (optional)</label>
+                <input
+                  id="rule-effective-from"
+                  type="date"
+                  value={ruleEffectiveFrom}
+                  onChange={event => setRuleEffectiveFrom(event.target.value)}
+                />
+              </div>
+              <div>
+                <label htmlFor="rule-effective-to">Effective to (optional)</label>
+                <input
+                  id="rule-effective-to"
+                  type="date"
+                  value={ruleEffectiveTo}
+                  onChange={event => setRuleEffectiveTo(event.target.value)}
+                />
+              </div>
+            </div>
+            <p className="editor-hint">Changes apply when you generate the roster again.</p>
+            <div className="modal-actions">
+              <button onClick={() => setRequirementsOpen(false)}>Cancel</button>
+              <button className="primary" onClick={saveRequirement} disabled={requirementsSaving}>
+                {requirementsSaving ? 'Saving...' : 'Save requirement'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   )
+}
+
+function csvCell(value: string | number) {
+  const text = String(value)
+  const safeText = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text
+  return `"${safeText.replaceAll('"', '""')}"`
 }
 
 function Metric({ label, value }: { label: string; value: number }) {
