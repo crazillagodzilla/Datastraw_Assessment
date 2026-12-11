@@ -452,7 +452,7 @@ def generate_roster(roster):
         objective += balance * 100
     model.minimize(objective)
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = 30
+    solver.parameters.max_time_in_seconds = 90
     solver.parameters.num_search_workers = 8
     status_code = solver.solve(model)
     if status_code not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
