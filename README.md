@@ -37,7 +37,7 @@ Set:
 
 - Root Directory: `backend`
 - Build Command: `pip install -r requirements.txt`
-- Start Command: `python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT`
+- Start Command: `python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --timeout 120`
 - Instance Type: `Free`
 
 Add these environment variables in Render. Set `DJANGO_ALLOWED_HOSTS` to the
