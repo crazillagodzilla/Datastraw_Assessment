@@ -5,3 +5,4 @@ psycopg[binary]
 ortools
 python-dotenv
 gunicorn
+dj-database-url
