@@ -102,7 +102,9 @@ class RosterViewSet(viewsets.ModelViewSet):
         except (AttributeError, ValueError):
             return Response({'detail': 'Month must use YYYY-MM format.'}, status=status.HTTP_400_BAD_REQUEST)
         with transaction.atomic():
-            roster, _ = RosterMonth.objects.get_or_create(month=month_start)
+            roster, _ = RosterMonth.objects.select_for_update().get_or_create(
+                month=month_start,
+            )
             previous_entries = list(
                 roster.entries.select_related('employee', 'brand', 'process')
             )
@@ -477,7 +479,9 @@ def generate_roster(roster):
     roster.save(update_fields=['status', 'updated_at'])
 
 
+@transaction.atomic
 def validate_roster(roster):
+    roster = RosterMonth.objects.select_for_update().get(pk=roster.pk)
     roster.conflicts.all().delete()
     year, month = roster.month.year, roster.month.month
     day_count = calendar.monthrange(year, month)[1]

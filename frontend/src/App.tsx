@@ -420,7 +420,8 @@ function App() {
     const entry = entryFor(employeeId, day, brandId, processId)
     if (entry?.status === 'WORKING') return 'WORKING'
     const employee = employees.find(item => item.id === employeeId)
-    if (employee?.weekly_off_days.includes(dayDate.getDay())) return 'WEEKLY OFF'
+    const weekday = (dayDate.getDay() + 6) % 7 // Backend weekdays start on Monday.
+    if (employee?.weekly_off_days.includes(weekday)) return 'WEEKLY OFF'
     return 'OFF'
   }
 

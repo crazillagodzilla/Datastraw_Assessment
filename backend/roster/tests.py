@@ -1,8 +1,7 @@
-from django.test import TestCase
-
-# Create your tests here.
 from datetime import date
+from io import StringIO
 
+from django.core.management import call_command
 from django.test import TestCase
 
 from .models import (
@@ -18,6 +17,19 @@ from .models import (
     RosterMonth,
 )
 from .views import generate_roster, validate_roster
+
+
+class SeedRosterTests(TestCase):
+    def test_seeded_weekly_off_matches_preferred_weekday(self):
+        call_command('seed_roster', stdout=StringIO())
+
+        employees = Employee.objects.filter(email__endswith='@datastraw.local')
+        self.assertEqual(employees.count(), 30)
+        for employee in employees:
+            self.assertEqual(
+                list(employee.weekly_offs.values_list('weekday', flat=True)),
+                [employee.preferred_weekly_off],
+            )
 
 
 class RosterEngineTests(TestCase):
@@ -84,6 +96,15 @@ class RosterEngineTests(TestCase):
                 category='PREFERRED_WEEKLY_OFF_OVERRIDDEN',
                 severity='WARNING',
             ).exists()
+        )
+        validate_roster(self.roster)
+        self.assertEqual(
+            self.roster.conflicts.filter(
+                date=date(2026, 12, 2),
+                category='PREFERRED_WEEKLY_OFF_OVERRIDDEN',
+                severity='WARNING',
+            ).count(),
+            1,
         )
         self.roster.refresh_from_db()
         self.assertEqual(self.roster.status, RosterMonth.Status.VALIDATED)
