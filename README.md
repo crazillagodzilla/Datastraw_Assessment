@@ -89,6 +89,48 @@ After the static site is created, update the Django service's
 `CORS_ALLOWED_ORIGINS` to the static site's HTTPS URL and redeploy the backend.
 Share the static site's URL as the project link.
 
+### Alternative: run the Django API on Google Cloud Run
+
+Cloud Run's free usage allowance is monthly and requires a billing account. Usage
+over the allowance can be billed; budget alerts are not a hard spending cap. The
+settings below limit the service to one instance and one request at a time, but
+do not guarantee a zero bill.
+
+The backend includes a Dockerfile. From the repository root, authenticate with
+`gcloud`, select a billing-enabled Google Cloud project, then deploy:
+
+```bash
+gcloud run deploy datastraw-api \
+  --source backend \
+  --region us-east1 \
+  --allow-unauthenticated \
+  --cpu 2 \
+  --memory 2Gi \
+  --concurrency 1 \
+  --min 0 \
+  --max 1 \
+  --timeout 240
+```
+
+In the Cloud Run service's **Variables & Secrets** settings, add:
+
+```text
+DJANGO_DEBUG=False
+DJANGO_SECRET_KEY=<generate-a-new-random-secret>
+DJANGO_ALLOWED_HOSTS=<Cloud-Run-hostname-without-https>
+CORS_ALLOWED_ORIGINS=<Render-static-site-HTTPS-URL>
+DATABASE_URL=<rotated-Neon-pooled-connection-string>
+```
+
+Keep `DJANGO_SECRET_KEY` and `DATABASE_URL` private. Use the actual Cloud Run
+hostname for `DJANGO_ALLOWED_HOSTS`, and the frontend's full HTTPS origin for
+`CORS_ALLOWED_ORIGINS`. The Neon schema is already migrated. If you add future
+migrations, apply them to Neon before deploying the code that depends on them.
+
+Finally, update the Render static site's `VITE_API_URL` to
+`https://<Cloud-Run-hostname>/api` and redeploy the static site. Set a billing
+budget and monitor usage; budget alerts alone do not stop charges.
+
 ## Run locally
 
 Create a local `.env` from `.env.example` and set your PostgreSQL credentials.
