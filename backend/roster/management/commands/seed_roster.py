@@ -126,8 +126,11 @@ class Command(BaseCommand):
             BrandProcessRule.objects.exclude(brand__in=brands).delete()
 
             EmployeeWeeklyOff.objects.bulk_create([
-                EmployeeWeeklyOff(employee=employee, weekday=index % 7)
-                for index, employee in enumerate(employees)
+                EmployeeWeeklyOff(
+                    employee=employee,
+                    weekday=employee.preferred_weekly_off,
+                )
+                for employee in employees
             ])
 
             assignment_rows = []

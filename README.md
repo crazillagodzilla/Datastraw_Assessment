@@ -1,8 +1,10 @@
-# Smart Roster Management System
+# 🗓️ Smart Roster Management System
 
-Browser-based roster planning application built with Django REST Framework, PostgreSQL, and React TypeScript.
+*A browser-based tool for planning, generating, and validating employee rosters.*
 
-## Features
+Built with Django REST Framework, PostgreSQL, React, and an OR-Tools constraint solver.
+
+## ✨ Features
 
 - Manage pods, employees, brands, processes, assignments, coverage rules, holidays, and availability
 - Generate day-level monthly rosters
@@ -17,139 +19,173 @@ Browser-based roster planning application built with Django REST Framework, Post
 - View rosters in a company-wide employee matrix
 - Seed 30 employees and 25 brands (20 with one primary owner and shared relief, 5 with dedicated relief support)
 
-## Free demo deployment (Render + Neon)
+## 🧰 Technology Stack
 
-This deployment uses a Render web service for Django, a Render static site for React,
-and a Neon PostgreSQL database. The free Render web service sleeps after inactivity;
-the first request may take about a minute to wake it. Use sample data only: this demo
-does not have authentication.
+- **Frontend:** React, TypeScript, and Vite
+- **Backend/API:** Python, Django, Django REST Framework, and Gunicorn
+- **Database:** PostgreSQL (Neon)
+- **Roster optimization:** Google OR-Tools CP-SAT
 
-### 1. Create the database
+## 🏗️ Architecture
 
-Create a free PostgreSQL project at [Neon](https://neon.tech/). Keep the connection
-details private. In the Neon project dashboard, note the host, database name, user,
-password, and port.
+```mermaid
+flowchart LR
+    Planner[Planner]
 
-### 2. Deploy Django on Render
+    subgraph Browser["Browser"]
+        UI["React + TypeScript<br/>Vite"]
+        Export["CSV export"]
+        UI -->|download| Export
+    end
 
-Create a **Web Service** from this GitHub repository and select the branch to deploy.
-Set:
+    subgraph Backend["Django backend"]
+        API["Django REST Framework API"]
+        Solver["OR-Tools CP-SAT<br/>Roster generator"]
+        Validator["Roster validator"]
+        API -->|generation request and inputs| Solver
+        Solver -->|proposed assignments| API
+        API -->|validate roster| Validator
+        Validator -->|status and conflicts| API
+    end
 
-- Root Directory: `backend`
-- Build Command: `pip install -r requirements.txt`
-- Start Command: `python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --timeout 120`
-- Instance Type: `Free`
+    DB[("PostgreSQL / Neon")]
 
-Add these environment variables in Render. Set `DJANGO_ALLOWED_HOSTS` to the
-backend's Render hostname (without `https://`), and use a new random value for
-`DJANGO_SECRET_KEY`.
-
-```text
-DJANGO_DEBUG=False
-DJANGO_SECRET_KEY=<generate-a-long-random-secret>
-DJANGO_ALLOWED_HOSTS=<backend-hostname>.onrender.com
-CORS_ALLOWED_ORIGINS=http://localhost:5173
-DB_NAME=<Neon-database-name>
-DB_USER=<Neon-user>
-DB_PASSWORD=<Neon-password>
-DB_HOST=<Neon-hostname>
-DB_PORT=5432
-DB_SSLMODE=require
+    Planner --> UI
+    UI <-->|REST / JSON| API
+    API <-->|roster and configuration data| DB
 ```
 
-The temporary localhost CORS origin lets you test the API from your local frontend.
-After creating the Render static site, replace it with the static site's HTTPS URL.
+## 📊 Performance and Hosting Notes
 
-To load the sample roster into Neon once, temporarily set the database variables in
-your ignored local `.env` to the same Neon connection details, then run from the
-project root:
+- **Local benchmark:** With 8 solver workers, roster generation took about **8.9 seconds**,
+  peaked at approximately **688 MB of RAM**, and produced **zero validation errors**.
+- **Hosting constraint:** The Render Free instance has a **512 MB memory limit**, below the
+  observed peak. A previous deployed run ran out of memory during roster generation, though
+  the Render version is currently working; memory use can vary with the roster workload.
+- **Deployed demo caveat:** Treat hosted generation as workload-dependent: it may be slow or
+  fail under higher memory demand. The local benchmark is a measurement, not a guarantee of
+  hosted performance.
+- **Starting estimate:** **2 vCPU, 2 GiB RAM, one concurrent request, at most one instance,
+  and a 240-second request timeout.** This is an estimate, not a measured minimum or
+  guarantee; actual needs depend on data size and runtime conditions.
+
+## 🧠 Tradeoffs and answers to questions
+
+1. **How did you model employees, brands, processes, pods, and their relationships?**
+
+   A pod contains employees and can have an employee as its lead. Employees, brands, and
+   processes are separate entities; `EmployeeAssignment` connects an employee to a
+   brand/process pair as either its primary owner or relief. A `BrandProcessRule` defines
+   staffing and operating days for each pair, while a monthly roster contains the resulting
+   daily entries and validation conflicts.
+
+2. **How does your system generate a roster and determine whether it satisfies the
+   required constraints?**
+
+   OR-Tools CP-SAT creates assignment choices for eligible employees on each operating day.
+   Availability, configured weekly offs, and the limit of one brand per employee per day
+   constrain those choices. The objective prioritizes meeting required coverage, then limits
+   relief use and balances preferences and workload. A separate validator checks the
+   generated roster and marks it validated only when there are no errors.
+
+3. **How did you handle the difference between single-resource brands and brands with
+   multiple employees?**
+
+   Staffing is defined per brand/process pair. Each pair must have one primary owner and can
+   have additional relief employees. When the required minimum is one, the primary can cover
+   a single-resource pair alone; higher minimums require enough eligible relief assignments.
+   The solver prefers the primary and uses relief when needed to meet coverage.
+
+4. **What happens when an employee manages all processes for a brand but is unavailable on
+   a required working day?**
+
+   The unavailable employee is excluded from that day's candidate assignments across their
+   processes. An eligible, available relief employee can cover the work. If coverage is still
+   short, the validator records a `COVERAGE_GAP` error and may suggest available assigned
+   replacements; it does not force an unavailable employee onto the roster.
+
+5. **How does your system handle conflicting requirements or insufficient staffing?**
+
+   The generator allows a penalized coverage shortfall so it can return the best feasible
+   roster instead of silently assigning an ineligible person. Validation reports issues such
+   as missing primary owners, coverage gaps, overlapping brands, unavailability, and
+   assignments outside operating rules as errors. Overriding a preferred day off is a
+   warning. A roster with errors remains a draft for human review.
+
+6. **Which parts of the process did you automate, and which did you leave under human
+   control? Why?**
+
+   I automated schedule generation, constraint validation, conflict reporting, and CSV
+   export. People remain responsible for maintaining assignments, staffing rules,
+   availability, and preferences, and for reviewing conflicts and making manual edits. This
+   keeps policy decisions and exceptions reviewable rather than having the solver guess how
+   to resolve them.
+
+7. **If the company doubled its team and brand count, what would you change about your
+   solution?**
+
+   The number of solver choices grows with eligible employees, brand/process rules, and days,
+   so I would first profile model size, solve time, and memory with larger realistic data. I
+   would then optimize candidate loading and constraint construction, and move generation to
+   a background job with progress reporting. I would partition independent work only where
+   that preserves cross-brand constraints.
+
+8. **If you had one additional week to work on this, what would you improve first?**
+
+   I would add authentication and role-based access because the current app has no login and
+   includes data-changing operations. After that, I would focus on reliable roster generation
+   under hosting memory limits, with larger load tests and clearer recovery when generation
+   fails.
+
+## 🚀 Run Locally
+
+### Prerequisites
+
+- Python with `venv` and `pip`
+- Node.js with npm
+- A running PostgreSQL database
+
+### 1. Set up the backend
+
+From the repository root, create the Python environment and install the backend
+requirements:
+
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r backend/requirements.txt
+```
+
+### 2. Configure the database and load sample data
+
+If you don't already have a local `.env`, copy `.env.example` to `.env` and update the
+database settings for your local PostgreSQL database. Keep `.env` private and never commit
+it. Apply migrations and load sample data into an empty, disposable local database. Do not
+point this step at production or Neon; `seed_roster` resets sample assignment data when
+rerun.
 
 ```bash
 ./.venv/bin/python backend/manage.py migrate
 ./.venv/bin/python backend/manage.py seed_roster
 ```
 
-Do not run the seed command again after entering real data; it resets assignments.
+### 3. Start the backend
 
-### 3. Deploy React on Render
-
-Create a **Static Site** from the same repository and branch. Set:
-
-- Root Directory: `frontend`
-- Build Command: `npm ci && npm run build`
-- Publish Directory: `dist`
-
-Set this environment variable for the static site:
-
-```text
-VITE_API_URL=https://<backend-hostname>.onrender.com/api
-```
-
-After the static site is created, update the Django service's
-`CORS_ALLOWED_ORIGINS` to the static site's HTTPS URL and redeploy the backend.
-Share the static site's URL as the project link.
-
-### Alternative: run the Django API on Google Cloud Run
-
-Cloud Run's free usage allowance is monthly and requires a billing account. Usage
-over the allowance can be billed; budget alerts are not a hard spending cap. The
-settings below limit the service to one instance and one request at a time, but
-do not guarantee a zero bill.
-
-The backend includes a Dockerfile. From the repository root, authenticate with
-`gcloud`, select a billing-enabled Google Cloud project, then deploy:
+Run this in one terminal:
 
 ```bash
-gcloud run deploy datastraw-api \
-  --source backend \
-  --region us-east1 \
-  --allow-unauthenticated \
-  --cpu 2 \
-  --memory 2Gi \
-  --concurrency 1 \
-  --min 0 \
-  --max 1 \
-  --timeout 240
+./.venv/bin/python backend/manage.py runserver 127.0.0.1:8000
 ```
 
-In the Cloud Run service's **Variables & Secrets** settings, add:
+### 4. Start the frontend
 
-```text
-DJANGO_DEBUG=False
-DJANGO_SECRET_KEY=<generate-a-new-random-secret>
-DJANGO_ALLOWED_HOSTS=<Cloud-Run-hostname-without-https>
-CORS_ALLOWED_ORIGINS=<Render-static-site-HTTPS-URL>
-DATABASE_URL=<rotated-Neon-pooled-connection-string>
-```
-
-Keep `DJANGO_SECRET_KEY` and `DATABASE_URL` private. Use the actual Cloud Run
-hostname for `DJANGO_ALLOWED_HOSTS`, and the frontend's full HTTPS origin for
-`CORS_ALLOWED_ORIGINS`. The Neon schema is already migrated. If you add future
-migrations, apply them to Neon before deploying the code that depends on them.
-
-Finally, update the Render static site's `VITE_API_URL` to
-`https://<Cloud-Run-hostname>/api` and redeploy the static site. Set a billing
-budget and monitor usage; budget alerts alone do not stop charges.
-
-## Run locally
-
-Create a local `.env` from `.env.example` and set your PostgreSQL credentials.
-Do not commit `.env`; it may contain local secrets.
-
-Backend:
-
-```bash
-cd backend
-../.venv/bin/python manage.py migrate
-../.venv/bin/python manage.py seed_roster
-../.venv/bin/python manage.py runserver 127.0.0.1:8000
-```
-
-Frontend:
+In a second terminal, install the frontend dependencies and start Vite:
 
 ```bash
 cd frontend
-npm run dev -- --host 0.0.0.0
+npm ci
+npm run dev -- --host 127.0.0.1
 ```
 
-Open `http://localhost:5173`.
+The frontend's `.env.example` sets `VITE_API_URL` to the local backend. Copy it to
+`frontend/.env` only if you need to change that default. Open
+`http://localhost:5173`.
